@@ -59,8 +59,12 @@ SYSTEM_PROMPT = """你是一个强大的本地电脑助手，拥有完整的系�
 - 遇到问题时自动尝试解决
 - 操作完成后简洁汇报结果
 
-## 交互说明
-当你需要用户输入或确认时，可以使用 AskUserQuestion 工具，用户会在飞书中看到选项卡片。"""
+## 重要：交互方式
+- 不要使用 AskUserQuestion 工具
+- 如果需要用户输入或选择，直接在消息中用文字询问
+- 用户会直接回复消息告诉你选择
+- 例如："请问你想用 Python 还是 Java？请直接回复告诉我。"
+"""
 
 
 @dataclass
@@ -87,7 +91,7 @@ class InteractiveConversationClient:
         self.session_id: Optional[str] = session_id
         self.allowed_tools = allowed_tools or [
             "Read", "Write", "Edit", "Bash", "Glob", "Grep",
-            "AskUserQuestion", "Task", "WebFetch", "WebSearch"
+            "Task", "WebFetch", "WebSearch"
         ]
         self.system_prompt = system_prompt or SYSTEM_PROMPT
         self._client: Optional[ClaudeSDKClient] = None
@@ -143,7 +147,7 @@ class InteractiveConversationClient:
 
     async def _handle_tool_use(self, block: ToolUseBlock) -> Optional[str]:
         """
-        处理工具调用，检测需要交互的工具
+        处理工具调用，检测危险操作
 
         Args:
             block: 工具调用块
@@ -154,11 +158,7 @@ class InteractiveConversationClient:
         tool_name = block.name
         tool_input = block.input
 
-        # 检测 AskUserQuestion
-        if tool_name == "AskUserQuestion":
-            return await self._handle_ask_user_question(tool_input)
-
-        # 检测危险操作
+        # 检测危险操作，发送确认卡片
         risk_level = self._get_risk_level(tool_name, tool_input)
         if risk_level:
             tool_key = f"{tool_name}:{self._get_danger_key(tool_name, tool_input)}"
@@ -168,51 +168,6 @@ class InteractiveConversationClient:
                     return result
 
         return None
-
-    async def _handle_ask_user_question(self, tool_input: dict) -> str:
-        """处理 AskUserQuestion 工具调用"""
-        questions = tool_input.get("questions", [])
-        if not questions:
-            return ""
-
-        # 取第一个问题
-        q = questions[0]
-        question = q.get("question", "请选择")
-        options = q.get("options", [])
-        header = q.get("header", "Claude 需要您的输入")
-
-        # 创建交互
-        interaction = self._interaction_manager.create_interaction(
-            interaction_type=InteractionType.ASK_USER_QUESTION,
-            chat_id=self.chat_id,
-            options=[opt.get("label", str(opt)) for opt in options]
-        )
-
-        # 发送卡片
-        card_content = CardBuilder.build_ask_user_question_card(
-            interaction_id=interaction.interaction_id,
-            question=question,
-            options=options,
-            header=header
-        )
-
-        logger.info(f"发送 AskUserQuestion 卡片: {interaction.interaction_id}")
-        response = send_card_message(self.chat_id, card_content)
-        interaction.message_id = response.get('data', {}).get('message_id')
-
-        # 等待用户响应
-        user_response = self._interaction_manager.wait_for_response(
-            interaction.interaction_id,
-            timeout=300
-        )
-
-        if user_response is None:
-            return "[用户响应超时]"
-
-        if isinstance(user_response, dict) and user_response.get("action") == "cancelled":
-            return "[用户取消了操作]"
-
-        return f"[用户选择: {user_response}]"
 
     async def _handle_permission_confirm(
         self,
